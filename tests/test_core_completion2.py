@@ -674,11 +674,12 @@ def test_ws3_edited_entry_keeps_both_versions_and_build_uses_edited(
     assert "EDITEDONLY" in joined and "ORIGINALONLY" not in joined
 
 
-def test_ws3_real_batch1_seeds_as_pending(stores):
-    files = [str(p) for p in sorted(
-        (PROJECT_DIR / "trials" / "shop-batch-1").glob("*.md"))
-        if p.name not in ("README.md", "run-report.md")]
-    assert len(files) == 3
+def test_ws3_batch_seeds_as_pending(stores, tmp_path):
+    files = []
+    for index, article in enumerate((ARTICLE_1, ARTICLE_2, ARTICLE_3), 1):
+        path = tmp_path / f"article-{index}.md"
+        path.write_text(article, encoding="utf-8")
+        files.append(str(path))
     out = srv.import_taste_articles("mambagiaokhoe", files)
     assert out["imported"] == 3
     status = srv.get_taste_status("mambagiaokhoe")

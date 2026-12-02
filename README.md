@@ -1,5 +1,4 @@
-# Content Core — the engine behind brandforge (P3 adds the app shell
-# in ../brandforge-app; this package stays the referee)
+# Content Core — the engine behind brandforge
 
 The testable core of Smith's AI content-writing product. Product direction for
 later phases: Next.js + LangGraph + Postgres/pgvector (3–6 weeks part-time).
@@ -25,6 +24,10 @@ python3 -m venv .venv            # already created
 ```
 
 No API keys needed. Nothing calls an external LLM.
+
+The local admin is in `admin/`. After setting up the core `.venv`, run
+`npm ci` and `npm run dev` from that directory. Google research through
+SerpApi requires a configured key; see [admin setup](admin/README.md).
 
 ## Architecture
 
@@ -653,8 +656,8 @@ any host app's model can be the writer; the core stays the referee.
 | `get_style_profile(profile_id?)` | Style Extraction: one stored profile by id (`default` → `mocbrew-blog-voice`); with no id, the profile list + the default |
 | `style_match(text? / draft_id?, profile_id?)` | Style Extraction: closeness of a text/draft to a profile's fingerprint (0-100, per-metric ranges, fix advice). Advisory only |
 | `validate_brief(brief)` | Brief validation + prohibited-claim detection → `refused_claims` (e.g. "100% chữa mất ngủ" is refused) |
-| `make_outline(brief, proposed_outline?, draft_id?)` | Deterministic template outline, or validates/stores a model-proposed outline |
-| `start_draft(brief)` | New draft, persisted to `drafts/<draft_id>.json`; returns `draft_id` |
+| `make_outline(brief, proposed_outline?, draft_id?)` | Generate or validate an outline. For a draft with an SEO profile, use `propose_seo_outline` to store a version. |
+| `start_draft(brief)` | Persist a new draft and return its ID and brief. An explicit persona wins, followed by the configured brand persona, the sole persona used in its prior drafts, then the server default. Set the brand default through `update_brand_draft` at `brand.default_persona_id`. |
 | `save_section(draft_id, section_id, heading, text, …)` | Save/overwrite ONE section; rewriting gate-flagged sections counts toward the max-2 rewrite budget |
 | `get_draft(draft_id)` | Full stored draft state incl. gate history |
 | `brand_check(text?, format?, draft_id?)` | Deterministic brand linter + score on a text or a whole draft |
@@ -708,7 +711,7 @@ any host app's model can be the writer; the core stays the referee.
 | `build_taste_profile(brand_id)` | Taste layer: with ≥3 verdicted articles, distil them into the brand's taste profile (`<brand-id>-taste-voice`). `store_excerpts=True` is legitimate here and only here — the samples are the owner's own articles |
 | `get_taste_status(brand_id)` | Taste layer: verdict counts + whether a taste profile exists and what it was built from |
 | `list_taste_entries(brand_id)` | Taste layer: one summary row per entry (id, ref, verdict, imported/marked stamps, word count — not the text), so pending articles can be found again for marking. A broken entry is listed as corrupt with its index, never skipped |
-| `create_seo_profile(draft_id, keyword, search_context, brand_id?)` | SEO five-source (Round 1): create ONE research profile per draft. Brand is pinned from the draft's own brief (a brandless brief is refused; a mismatching `brand_id` is a structured error). `search_context` = {market, language, location, device, searched_at} — all five required, no defaults invented. Starts in state `collecting`; nothing here writes to facts / brand / corpus / taste stores |
+| `create_seo_profile(draft_id, keyword, search_context, brand_id?, observed_results?)` | Create one SEO profile pinned to the draft's brand. Record market, language, location, device and observation date. Optionally supply up to five actually observed organic Google results as `{url, observed_rank, title?}`. Incoming URLs start pending. |
 | `get_seo_profile(draft_id)` | SEO five-source: the full profile (keyword, context, state, sources with read states + read_events, analysis claims with provenance flags, shortfall exception) plus the `sufficiency` report: read_count (read + partial) / full_read_count vs the required 5, shortfall standing, exception recorded, proceed authorised |
 | `add_seo_source(draft_id, url, observed_rank, title?, observed_at?)` | SEO five-source: record one ORIGINAL observed result. Ranks 1–5 unique among originals, never overwritten; entry is always `manual`; the source starts `pending` — a URL alone never counts as read |
 | `record_source_read(draft_id, source_id, read_status, reason?, content_truncated?, page_type?)` | SEO five-source: record an explicit read outcome (read / partial / failed / excluded) with reason + truncation flag. Every recording appends to the source's `read_events` — a failed-then-read history is kept whole. `page_type` (article / product / category / video / tool / other) is assigned at read time (Round 2); omitting it leaves a set value alone |
@@ -717,10 +720,12 @@ any host app's model can be the writer; the core stays the referee.
 | `record_shortfall_exception(draft_id, reason)` | SEO five-source: record the owner's deliberate decision to proceed with fewer than 5 read sources. Reason required; refused with 0 read sources. The exception stores the read count at confirmation and does NOT clear the reported shortfall. Recordable up to the outline gate (states collecting → outline_review); once writing begins it is refused |
 | `save_seo_direction(draft_id, primary_intent, secondary_intents?, rationale_claim_ids?)` | SEO five-source (Round 2): propose the article's direction from the saved analysis. ONE primary intent is required — competing intents are the user's choice, not an average (A5); rationale claims must resolve to the current analysis. Moves analyzing → direction_review; a proposal only, until the user decides |
 | `record_direction_decision(draft_id, decision, note?)` | SEO five-source (Round 2): record the USER's decision on the direction — `approved` (→ outline_review, decision stays readable) or `rejected` (direction kept in history with its decision, profile back to analyzing). The core never approves its own proposal |
-| `propose_seo_outline(draft_id, sections)` | SEO five-source (Round 2): propose a versioned outline. Gate: direction approved AND `sufficiency.proceed_ready` (5 counted reads — the partial-counts rule is the `PARTIAL_READS_COUNT_TOWARD_REQUIRED` policy constant — or a recorded exception). Sections go through `make_outline` into the DRAFT (the writing artefact; no second outline store); the profile mirrors the normalised sections per version. A pending proposal is superseded by a re-proposal; an approved version stays current until a newer one is approved |
-| `approve_seo_outline(draft_id, version)` | SEO five-source (Round 2): approve ONE proposed outline version (user's act, timestamped). The previously approved version becomes superseded — exactly one approved-current exists at any time; superseded/invalidated versions can never be approved. Moves the profile to `writing` and stamps the version with the draft's current `gates.content_sha` for Round 3's export check |
+| `propose_seo_outline(draft_id, sections)` | Store a versioned proposal after direction approval and sufficient source reads or an approved exception. Each section can carry a `reader_question` and `research_claim_ids` from the current analysis. The approved section passes those references to `assemble_context`. |
+| `approve_seo_outline(draft_id, version)` | Record the user's approval of one proposal. Changes to section IDs, headings or order must match the approved outline before export. Edits to the body require a current gate and review. |
 | `reopen_seo_analysis(draft_id, reason)` | SEO five-source (Round 2): the ONLY way back once approvals exist (A6) — direct source/analysis mutation in direction_review / outline_review / writing stays refused. The direction and every live outline version are marked `invalidated` and kept whole in history with reason + timestamp; the profile returns to `analyzing`. Round 3: reopening from `reviewing` also invalidates the review records; from `exported` it stays refused |
-| `record_seo_review(draft_id, items, verdict, expert_review?)` | SEO five-source (Round 3): record ONE review of the written article — checklist items {key, label, status ok/issue/na, mandatory, note?}, verdict approved / changes_requested, and an optional expert_review {required, status, reviewer?} for specialist claims (`done` must name the reviewer; who + when are recorded). The review BINDS to the approved outline version + the current `gates.content_sha` fingerprint: a later edit or a newer approved outline makes it stale, computably. First review moves writing → reviewing |
+| `record_seo_review(draft_id, items, verdict, expert_review?, expected_content_sha?, expected_outline_version?)` | Record a review of the approved outline and current text. Previously recorded mandatory items and specialist requirements carry forward. Pass the snapshot's content hash and outline version to reject edits made while reviewing. |
+| `get_draft_workflow(draft_id)` | Read the next step, who can perform it, a suggested MCP tool and any blocking reason codes. Writing steps include `suggested_arguments` for `assemble_context`. Ask the user for their decision on steps marked `human`. |
+| `search_google_for_draft(draft_id, country?, language?, location?, device?)` | Search Google organic results through SerpApi. Set `SERPAPI_API_KEY` in the core process environment. Defaults: vn, vi, Vietnam, mobile. Each call may use provider credits. Stores up to the first five observed organic positions with source `serpapi`; reading and analysis happen afterward. An existing non-empty research profile is preserved. |
 | `get_seo_export_readiness(draft_id)` | SEO five-source (Round 3): THE export-readiness decision for a draft with an SEO profile — {ready, reasons[]}, every unmet condition named (state / outline / fingerprint / review currency / open mandatory items / expert pending / verdict / the F1 gate codes, reused from the exporter's own check). Readiness is computed, never a stored state. `export_draft_to_wordpress` enforces exactly this decision for SEO drafts (refusal: reason `seo_not_ready` + the reasons list, before any WP write) and stamps the profile `exported` on success |
 | `export_core_data()` | Backup: snapshot ALL local stores into one timestamped zip under `backups/` with a manifest (per-store counts, per-file sha256); credential-pattern files are excluded and recorded in the manifest |
 | `list_backups()` | Backup: list archives (newest first) with manifest summaries; an unreadable archive is listed as corrupt, never skipped |
@@ -1113,6 +1118,30 @@ use a tunnel only when the app leaves no other route.
   should be verified by hand once.
 
 ### The workflow an agent follows for ONE brief
+
+Với bài nghiên cứu SEO, có thể gọi `search_google_for_draft` để lấy năm
+kết quả organic Google theo từ khóa và bối cảnh tìm kiếm. Cấu hình khóa
+SerpApi qua Cài đặt hệ thống của admin local, hoặc đặt `SERPAPI_API_KEY`
+trong môi trường của tiến trình core (biến môi trường được ưu tiên).
+SerpApi có hạn mức theo tài khoản và có thể tính phí. Các kết quả, quốc gia,
+ngôn ngữ, địa điểm, thiết bị và thời điểm được lưu vào hồ sơ. Khi host đã
+quan sát trực tiếp kết quả Google, vẫn có thể truyền danh sách vào
+`observed_results` khi tạo hồ sơ.
+Mở từng trang để ghi kết quả đọc. Trang lỗi hoặc không phù hợp có thể được
+thay bằng kết quả kế tiếp, giữ vị trí và lý do của cả hai. Phân tích câu hỏi
+người đọc, chủ đề chung và phần còn thiếu. Sau khi duyệt hướng bài, đề xuất
+dàn ý rồi gắn câu hỏi và nhận định liên quan cho từng mục.
+
+Với bài đã tạo, gọi `get_draft_workflow(draft_id)` để xác định bước đang chờ.
+Khi đến bước viết, dùng `assemble_context(draft_id=..., section_id=...)` hoặc
+truyền `suggested_arguments` do core trả về. Ngữ cảnh gồm persona và văn phong
+đã chọn, ý định tìm kiếm và dàn ý đã duyệt nếu có hồ sơ SEO, dữ kiện liên quan
+đến mục và một đoạn cuối của mục trước để nối ý. Ghi chú thị trường phục vụ
+việc hiểu người đọc. Hãy đối chiếu các nhận định thực tế với nguồn trước khi
+dùng chúng trong bài. Sau khi lưu mục, dùng workflow để lấy mục tiếp theo.
+
+Với brief chưa có bản nháp, `assemble_context(brief=...)` vẫn dùng được để
+chuẩn bị giọng viết và dữ kiện.
 
 1. `validate_brief` — if `refused_claims` is non-empty, those claims are never written.
 2. `research_facts` — pull only the facts this brief triggers.

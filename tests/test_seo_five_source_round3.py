@@ -441,15 +441,14 @@ def test_readiness_post_edit_fingerprint_reasons(stores):
     srv.final_gate(draft_id)
     srv.record_seo_review(draft_id, list(OK_ITEMS), "approved")
     assert srv.get_seo_export_readiness(draft_id)["ready"] is True
-    # Edit the content AFTER review + gate: every fingerprint-bound
-    # condition must fall, each with its own name.
+    # Body edits invalidate the gate and review, leaving the structure approved.
     srv.save_section(draft_id, "s2", "Hương vị",
                      SECTIONS[1]["text"] + " Thêm một câu mới.",
                      intent="body", target_words=120)
     ready = srv.get_seo_export_readiness(draft_id)
     assert ready["ready"] is False
     codes = _reason_codes(ready)
-    assert "edited_after_outline_approval" in codes, ready
+    assert "outline_structure_changed" not in codes, ready
     assert "review_stale_content" in codes, ready
     assert "edited_after_pass" in codes, ready  # F1 reason, reused
 

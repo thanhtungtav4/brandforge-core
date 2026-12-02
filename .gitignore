@@ -5,6 +5,9 @@ drafts/
 data/brand_drafts/
 data/wordpress_targets/
 data/wordpress_secrets.json
+data/integration_secrets.json
+data/.integration-secret-*
+data/integration_secrets.lock
 .env
 *.env
 data/quality_profiles/

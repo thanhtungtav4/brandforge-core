@@ -252,6 +252,18 @@ def add_source(profile: dict, url: str, observed_rank: int,
     return source
 
 
+def add_observed_results(profile: dict, results: list[dict]) -> None:
+    """Populate a new profile from one observed set of organic results."""
+    if not isinstance(results, list) or not 1 <= len(results) <= loaders.SEO_REQUIRED_SOURCES:
+        raise ValueError(f"observed_results must contain 1–{loaders.SEO_REQUIRED_SOURCES} results")
+    fields = {"url", "observed_rank", "title"}
+    for index, result in enumerate(results, 1):
+        if not isinstance(result, dict) or set(result) - fields:
+            raise ValueError(f"observed result {index} must contain only url, observed_rank and optional title")
+        add_source(profile, result.get("url"), result.get("observed_rank"), title=result.get("title"))
+    profile["sources"].sort(key=lambda source: source["observed_rank"])
+
+
 def record_read(profile: dict, source_id: str, read_status: str,
                 reason: str = "",
                 content_truncated: bool = False,
@@ -590,12 +602,8 @@ def decide_direction(profile: dict, decision: str,
 # ---------------------------------------------------------------------------
 # Outline versions (Round 2, spec section 4 + plan Round 2)
 # ---------------------------------------------------------------------------
-# The profile records outline VERSIONS + approvals; it is NOT a
-# second outline store. The writing artefact stays the DRAFT's
-# outline field, written through make_outline — the MCP tool
-# pushes the proposed sections there and mirrors the normalised
-# result into the version record below, so the approved version
-# can always be read back (spec A5) even after the draft moves on.
+# The SEO profile owns versioned outlines and their approvals.
+# The draft tool serves the active outline from the profile.
 
 def require_outline_proposable(profile: dict) -> None:
     """The outline gate (spec section 3, 'Thiếu nguồn'): an outline
@@ -625,14 +633,28 @@ def require_outline_proposable(profile: dict) -> None:
             f"analysed 5 sources it did not read")
 
 
-def record_outline_proposal(profile: dict,
-                            sections: list[dict]) -> dict:
-    """Append a new outline version mirroring the normalised
-    sections make_outline stored into the draft. A still-pending
-    proposed version is superseded (one live proposal at a time);
-    an approved version is untouched — it stays approved-current
-    until a newer version is APPROVED (see approve_outline)."""
+def record_outline_proposal(profile: dict, sections: list[dict],
+                            proposed: list[dict] | None = None) -> dict:
+    """Store a normalized outline version. A pending proposal is
+    superseded by a new proposal. The approved version stands
+    until the user approves its replacement."""
     require_outline_proposable(profile)
+    if proposed is not None:
+        analysis = profile.get("analysis") or {}
+        claims = {item["id"]: item for item in analysis.get("claims", [])}
+        for section, details in zip(sections, proposed, strict=True):
+            question = details.get("reader_question")
+            if question is not None:
+                if not isinstance(question, str) or not 1 <= len(question.strip()) <= 300:
+                    raise ValueError("reader_question must be a non-empty string of up to 300 characters")
+                section["reader_question"] = question.strip()
+            ids = details.get("research_claim_ids")
+            if ids is not None:
+                if not isinstance(ids, list) or len(ids) > 4 or any(
+                        not isinstance(item, str) or item not in claims or claims[item].get("flags")
+                        for item in ids):
+                    raise ValueError("research_claim_ids must reference up to four unflagged claims in the current analysis")
+                section["research_claim_ids"] = list(dict.fromkeys(ids))
     outlines = profile.setdefault("outlines", [])
     for record in outlines:
         if record.get("status") == "proposed":
@@ -661,6 +683,11 @@ def current_approved_outline(profile: dict) -> dict | None:
     return None
 
 
+def pending_outline(profile: dict) -> dict | None:
+    return next((record for record in reversed(profile.get("outlines", []))
+                 if record.get("status") == "proposed"), None)
+
+
 def approve_outline(profile: dict, version: int,
                     content_sha_at_approval: str | None) -> dict:
     """Approve ONE proposed outline version — the user's act,
@@ -668,9 +695,9 @@ def approve_outline(profile: dict, version: int,
     approved version (if any) becomes superseded, so exactly one
     approved-current version exists at any time. Approval moves
     the profile to `writing`. `content_sha_at_approval` is the
-    gates.content_sha fingerprint of the draft's content at this
-    moment, computed by the caller (the record layer never loads
-    drafts); Round 3's export check compares against it."""
+    draft's content fingerprint at approval time, retained for history.
+    Export compares the approved structure and checks the gate and review
+    against the final content."""
     state = profile.get("state")
     if state not in ("outline_review", "writing", "reviewing"):
         raise ValueError(
@@ -867,6 +894,20 @@ def _check_review_items(items: object) -> list[dict]:
     return stored
 
 
+def review_requirements(profile: dict) -> dict:
+    """Requirements recorded for the article carry through rewrites."""
+    required_items = {}
+    expert_required = False
+    for review in profile.get("reviews", []):
+        expert_required |= bool((review.get("expert_review") or {}).get("required"))
+        for item in review.get("items", []):
+            if item.get("mandatory"):
+                required_items[item["key"]] = item["label"]
+    return {"mandatory_items": [{"key": key, "label": label}
+                                for key, label in required_items.items()],
+            "expert_required": expert_required}
+
+
 def record_review(profile: dict, items: list, verdict: str,
                   expert_review: dict | None,
                   content_sha: str) -> dict:
@@ -895,12 +936,24 @@ def record_review(profile: dict, items: list, verdict: str,
             f"review verdict must be one of "
             f"{loaders.SEO_REVIEW_VERDICTS}, got {verdict!r} — "
             f"the review is a decision, recorded as such")
+    checked_items = _check_review_items(items)
+    expert = _check_expert_review(expert_review)
+    requirements = review_requirements(profile)
+    required_keys = {item["key"] for item in requirements["mandatory_items"]}
+    submitted_keys = {item["key"] for item in checked_items if item["mandatory"]}
+    missing = required_keys - submitted_keys
+    if missing:
+        raise ValueError("review must retain mandatory items: "
+                         + ", ".join(sorted(missing)))
+    if requirements["expert_required"] and not expert["required"]:
+        expert = _check_expert_review({"required": True})
+
     record = {"id": _new_id("rev"), "recorded_at": _now(),
               "outline_version": approved.get("version"),
               "content_sha": content_sha,
-              "items": _check_review_items(items),
+              "items": checked_items,
               "verdict": verdict,
-              "expert_review": _check_expert_review(expert_review),
+              "expert_review": expert,
               "invalidated_at": None, "invalidation_reason": None}
     profile.setdefault("reviews", []).append(record)
     if state == "writing":
@@ -939,22 +992,26 @@ def review_status(profile: dict, current_sha: str | None) -> dict:
     if not current_sha or review.get("content_sha") != current_sha:
         stale.append("review_stale_content")
     expert = review.get("expert_review") or {}
+    requirements = review_requirements(profile)
+    submitted = {item["key"]: item for item in review.get("items", [])}
+    open_items = [item["key"] for item in requirements["mandatory_items"]
+                  if item["key"] not in submitted
+                  or not submitted[item["key"]].get("mandatory")
+                  or submitted[item["key"]].get("status") == "issue"]
     return {"exists": True, "current": not stale,
             "review_id": review.get("id"),
             "verdict": review.get("verdict"),
             "outline_version": review.get("outline_version"),
             "stale_reasons": stale,
-            "open_mandatory_items": [
-                item["key"] for item in review.get("items", [])
-                if item.get("mandatory")
-                and item.get("status") == "issue"],
-            "expert_blocking": bool(expert.get("required"))
+            "open_mandatory_items": open_items,
+            "expert_blocking": requirements["expert_required"]
                 and expert.get("status") != "done"}
 
 
 def export_readiness_reasons(profile: dict, current_sha: str | None,
                              gate_reason: str | None,
-                             gate_detail: str = "") -> list[dict]:
+                             gate_detail: str = "",
+                             sections: list[dict] | None = None) -> list[dict]:
     """THE export-readiness decision for an SEO draft (spec
     section 6.6): every unmet condition as a named reason
     {code, detail} — an empty list means ready. Pure: the caller
@@ -979,11 +1036,11 @@ def export_readiness_reasons(profile: dict, current_sha: str | None,
         add("no_approved_outline",
             "no approved outline version stands — approve an "
             "outline before exporting (spec A5/A8)")
-    elif approved.get("content_sha_at_approval") != current_sha:
-        add("edited_after_outline_approval",
-            "the content changed after the outline approval was "
-            "stamped (fingerprint mismatch) — re-approve an "
-            "outline against the current content (spec A6)")
+    elif sections is not None and _section_structure(approved["sections"]) != _section_structure(sections):
+        add("outline_structure_changed",
+            "the article's section headings or order differ from the approved outline")
+    if pending_outline(profile) is not None:
+        add("outline_pending", "an outline proposal awaits approval")
     status = review_status(profile, current_sha)
     if not status["exists"]:
         add(status["stale_reasons"][0],
@@ -1003,7 +1060,7 @@ def export_readiness_reasons(profile: dict, current_sha: str | None,
     else:
         if status["open_mandatory_items"]:
             add("open_mandatory_items",
-                "mandatory review items still marked 'issue': "
+                "mandatory review items missing or marked 'issue': "
                 + ", ".join(status["open_mandatory_items"]),
                 items=list(status["open_mandatory_items"]))
         if status["expert_blocking"]:
@@ -1021,6 +1078,11 @@ def export_readiness_reasons(profile: dict, current_sha: str | None,
             gate_detail or "the final_gate condition does not hold "
                            "for the current content (fix round F1)")
     return reasons
+
+
+def _section_structure(sections: list[dict]) -> list[tuple[str, str]]:
+    return [(str(section.get("id", "")), str(section.get("heading", "")).strip())
+            for section in sections]
 
 
 def mark_exported(profile: dict, wp_post_id: int,

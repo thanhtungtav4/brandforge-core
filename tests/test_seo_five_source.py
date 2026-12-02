@@ -398,7 +398,7 @@ def _snapshot(dirs: list[Path]) -> dict[str, bytes]:
         if not d.exists():
             continue
         for p in sorted(d.rglob("*")):
-            if p.is_file():
+            if p.is_file() and p.suffix != ".lock":
                 snap[str(p)] = p.read_bytes()
     return snap
 

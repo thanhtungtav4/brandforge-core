@@ -1988,9 +1988,8 @@ def validate_seo_profile(profile: dict) -> dict:
                 and rank >= 1):
             raise ValueError("seo source observed_rank must be a "
                              "positive int")
-        if source.get("entry_source") != "manual":
-            raise ValueError("seo source entry_source must be 'manual' "
-                             "in V1 (results are entered by the user)")
+        if source.get("entry_source") not in ("manual", "serpapi"):
+            raise ValueError("seo source entry_source must be 'manual' or 'serpapi'")
         if source.get("read_status") not in SEO_READ_STATUSES:
             raise ValueError(
                 f"seo source read_status must be one of "
@@ -2094,6 +2093,14 @@ def validate_seo_profile(profile: dict) -> dict:
                            for s in sections):
             raise ValueError("seo outline sections must be a list "
                              "of objects with headings")
+        for section in sections:
+            question = section.get("reader_question")
+            if question is not None and not isinstance(question, str):
+                raise ValueError("seo outline reader_question must be a string")
+            claims = section.get("research_claim_ids")
+            if claims is not None and (not isinstance(claims, list)
+                                       or not all(isinstance(item, str) for item in claims)):
+                raise ValueError("seo outline research_claim_ids must be a list of IDs")
         if record.get("status") == "approved":
             approved += 1
     if approved > 1:

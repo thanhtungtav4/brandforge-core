@@ -572,20 +572,22 @@ def validate_geo_judgement(grades, issues) -> dict:
             "hard_flags": [dim for dim in JUDGE_DIMS if grades[dim] == 0]}
 
 
-def geo_summary(geo_state) -> dict | None:
-    """The additive summary other reports may carry for a draft whose
-    GEO layer has run: {geo_score, judgement_score, hard_flags,
-    checked_at} — or None when the draft carries no GEO report, so
-    callers add the field only when there is something to add."""
+def geo_summary(geo_state, current_sha: str) -> dict | None:
+    """Return GEO values only for the content they describe."""
     if not isinstance(geo_state, dict):
         return None
     report = geo_state.get("report")
     if not isinstance(report, dict):
         return None
     judgement = geo_state.get("judgement")
-    return {"geo_score": report.get("geo_score"),
+    report_current = report.get("content_sha") == current_sha
+    judgement_current = (report_current and isinstance(judgement, dict)
+                         and judgement.get("content_sha") == current_sha)
+    return {"geo_score": report.get("geo_score") if report_current else None,
             "judgement_score": (judgement.get("judgement_score")
-                                if isinstance(judgement, dict) else None),
+                                if judgement_current else None),
             "hard_flags": (judgement.get("hard_flags", [])
-                           if isinstance(judgement, dict) else []),
-            "checked_at": report.get("checked_at")}
+                           if judgement_current else []),
+            "checked_at": report.get("checked_at"),
+            "report_current": report_current,
+            "judgement_current": judgement_current}

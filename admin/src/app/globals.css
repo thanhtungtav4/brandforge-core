@@ -1,0 +1,8 @@
+/* Astryx (Next.js simplest setup, per @astryxdesign/core README):
+   the four imports, in this order — the order maps to the layer
+   cascade: fonts -> reset (@layer reset) -> component styles
+   (@layer astryx-base) -> theme tokens (@layer astryx-theme). */
+@import '@astryxdesign/theme-neutral/fonts.css';
+@import '@astryxdesign/core/reset.css';
+@import '@astryxdesign/core/astryx.css';
+@import '@astryxdesign/theme-neutral/theme.css';

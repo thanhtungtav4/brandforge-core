@@ -14,7 +14,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_DIR))
 
 from content_core import craft, linter                      # noqa: E402
-from content_core.loaders import load_brand, load_brand_draft  # noqa: E402
+from content_core.loaders import load_brand                  # noqa: E402
 
 TEXTS = [
     # weak/filler/sensory-dense copy with overlaps and masking interplay
@@ -80,7 +80,8 @@ def test_normalize_cache_only_holds_short_inputs():
 def test_lint_zero_banned_brand_still_scores_other_rules():
     # Perf P5: a brand with NO banned terms skips the banned-term
     # preparation entirely — the other lint rules must be unaffected.
-    brand = load_brand_draft("mambagiaokhoe")
+    brand = load_brand()
+    brand["voice"]["banned_terms"] = []
     assert linter.banned_terms(brand) == []
     text = ("Một câu ngắn. Hai câu ngắn nữa đây. Ba câu cũng ngắn thôi. "
             "Bốn câu vẫn ngắn như vậy luôn nhé bạn ơi!")

@@ -121,4 +121,4 @@ Có thể chuẩn bị thiết kế 2D và bộ brief song song, nhưng nghiệm
 - Cơ chế gắn phiên bản gate cần bao phủ đúng cấu hình được dùng, kể cả dữ liệu legacy và thay đổi đồng thời.
 - Vị trí quản lý mã admin cần được xác định trước khi push vì checkout hiện có nhiều file chưa theo dõi.
 
-Nguồn: review UI/UX và core ngày 02/12/2026 trong workspace, [Đặc tả 5 nguồn](seo-five-source-feature.md), [Kế hoạch 5 nguồn trước đây](seo-five-source-implementation-plan.md).
+Nguồn: [Review UI/UX và core](../evaluation/ui-ux-core-review-2026-12-02.md), [Đặc tả 5 nguồn](seo-five-source-feature.md), [Kế hoạch 5 nguồn trước đây](seo-five-source-implementation-plan.md).

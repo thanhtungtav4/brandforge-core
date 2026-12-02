@@ -1,0 +1,18 @@
+export const DRAFT_WORKFLOW_STEPS: Record<string, {label: string; anchor: string}> = {
+  create_seo_profile: {label: 'Tạo hồ sơ SEO', anchor: 'seo'},
+  collect_sources: {label: 'Bổ sung nguồn nghiên cứu', anchor: 'seo-sources'},
+  analyze_sources: {label: 'Phân tích nguồn đã đọc', anchor: 'seo-analysis'},
+  propose_direction: {label: 'Đề xuất hướng bài', anchor: 'seo-direction'},
+  approve_direction: {label: 'Duyệt hướng bài', anchor: 'seo-direction'},
+  propose_outline: {label: 'Đề xuất dàn ý', anchor: 'seo-outline'},
+  approve_outline: {label: 'Duyệt dàn ý', anchor: 'seo-outline'},
+  write_sections: {label: 'Viết từng mục', anchor: 'content'},
+  align_outline: {label: 'Hoàn thiện bài theo dàn ý', anchor: 'content'},
+  revise_content: {label: 'Sửa các lỗi chất lượng', anchor: 'quality'},
+  run_quality_gate: {label: 'Chạy cổng chất lượng', anchor: 'quality'},
+  review_article: {label: 'Review bài cuối', anchor: 'seo-review'},
+  expert_review: {label: 'Ghi nhận duyệt chuyên môn', anchor: 'seo-review'},
+  review_import: {label: 'Kiểm tra bài nhập từ WordPress', anchor: 'rewrite'},
+  export_wordpress: {label: 'Mở bước xuất bản nháp', anchor: 'wordpress'},
+  exported: {label: 'Xem bản nháp WordPress', anchor: 'wordpress'},
+};
